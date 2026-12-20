@@ -32,20 +32,31 @@ pub const ABS_HAT0X: u16 = 0x10;
 pub const ABS_HAT0Y: u16 = 0x11;
 
 pub const KEY_ESC: u16 = 1;
+pub const KEY_BACKSPACE: u16 = 14;
 pub const KEY_TAB: u16 = 15;
 pub const KEY_ENTER: u16 = 28;
 pub const KEY_LEFTCTRL: u16 = 29;
+pub const KEY_L: u16 = 38;
 pub const KEY_LEFTSHIFT: u16 = 42;
+pub const KEY_C: u16 = 46;
 pub const KEY_LEFTALT: u16 = 56;
+pub const KEY_SPACE: u16 = 57;
+pub const KEY_HOME: u16 = 102;
 pub const KEY_UP: u16 = 103;
+pub const KEY_PAGEUP: u16 = 104;
 pub const KEY_LEFT: u16 = 105;
 pub const KEY_RIGHT: u16 = 106;
+pub const KEY_END: u16 = 107;
 pub const KEY_DOWN: u16 = 108;
+pub const KEY_PAGEDOWN: u16 = 109;
+pub const KEY_DELETE: u16 = 111;
 pub const KEY_LEFTMETA: u16 = 125;
 
+pub const BTN_0: u16 = 0x100;
 pub const BTN_LEFT: u16 = 0x110;
 pub const BTN_RIGHT: u16 = 0x111;
 pub const BTN_MIDDLE: u16 = 0x112;
+pub const BTN_TOUCH: u16 = 0x14a;
 
 pub const BTN_SOUTH: u16 = 0x130; // 304 (BTN_A)
 pub const BTN_EAST: u16 = 0x131;  // 305 (BTN_B)
@@ -615,5 +626,34 @@ mod tests {
         assert_eq!(normalize_trigger_axis(0, Some(trig)), 0.0);
         assert!((normalize_trigger_axis(512, Some(trig)) - 0.5).abs() < 0.01);
         assert_eq!(normalize_trigger_axis(1023, Some(trig)), 1.0);
+    }
+}
+
+pub fn parse_keycode(name: &str) -> Option<u16> {
+    match name.trim().to_ascii_uppercase().as_str() {
+        "KEY_ESC" | "ESC" => Some(KEY_ESC),
+        "KEY_BACKSPACE" | "BACKSPACE" => Some(KEY_BACKSPACE),
+        "KEY_TAB" | "TAB" => Some(KEY_TAB),
+        "KEY_ENTER" | "ENTER" => Some(KEY_ENTER),
+        "KEY_LEFTCTRL" | "CTRL" | "LEFTCTRL" => Some(KEY_LEFTCTRL),
+        "KEY_L" | "L" => Some(KEY_L),
+        "KEY_LEFTSHIFT" | "SHIFT" | "LEFTSHIFT" => Some(KEY_LEFTSHIFT),
+        "KEY_C" | "C" => Some(KEY_C),
+        "KEY_LEFTALT" | "ALT" | "LEFTALT" => Some(KEY_LEFTALT),
+        "KEY_SPACE" | "SPACE" => Some(KEY_SPACE),
+        "KEY_HOME" | "HOME" => Some(KEY_HOME),
+        "KEY_UP" | "UP" => Some(KEY_UP),
+        "KEY_PAGEUP" | "PAGEUP" => Some(KEY_PAGEUP),
+        "KEY_LEFT" | "LEFT" => Some(KEY_LEFT),
+        "KEY_RIGHT" | "RIGHT" => Some(KEY_RIGHT),
+        "KEY_END" | "END" => Some(KEY_END),
+        "KEY_DOWN" | "DOWN" => Some(KEY_DOWN),
+        "KEY_PAGEDOWN" | "PAGEDOWN" => Some(KEY_PAGEDOWN),
+        "KEY_DELETE" | "DELETE" => Some(KEY_DELETE),
+        "KEY_LEFTMETA" | "META" | "SUPER" | "LEFTMETA" => Some(KEY_LEFTMETA),
+        "BTN_LEFT" => Some(BTN_LEFT),
+        "BTN_RIGHT" => Some(BTN_RIGHT),
+        "BTN_MIDDLE" => Some(BTN_MIDDLE),
+        _ => None,
     }
 }

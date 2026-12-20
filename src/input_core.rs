@@ -1,7 +1,8 @@
 use crate::config::Config;
 use crate::linux_input::{
-    BTN_LEFT, BTN_RIGHT, KEY_DOWN, KEY_ENTER, KEY_ESC, KEY_LEFT, KEY_LEFTMETA, KEY_LEFTSHIFT,
-    KEY_RIGHT, KEY_TAB, KEY_UP,
+    parse_keycode, BTN_LEFT, BTN_RIGHT, KEY_BACKSPACE, KEY_C, KEY_DELETE, KEY_DOWN, KEY_END,
+    KEY_ENTER, KEY_ESC, KEY_HOME, KEY_L, KEY_LEFT, KEY_LEFTALT, KEY_LEFTCTRL, KEY_LEFTMETA,
+    KEY_LEFTSHIFT, KEY_PAGEDOWN, KEY_PAGEUP, KEY_RIGHT, KEY_SPACE, KEY_TAB, KEY_UP,
 };
 use std::time::{Duration, Instant};
 
@@ -15,9 +16,39 @@ pub enum GamepadButton {
     Rb,
     L3,
     R3,
-    View,  // Top-left (Select)
-    Menu,  // Top-right (Start)
-    Share, // Guide / Mode
+    View,    // Top-left (Select)
+    Menu,    // Top-right (Start)
+    Mode,    // Legion L / Guide
+    Share,   // Legion R / Share
+    ExtraL1, // Legion Go Y1 (left back upper)
+    ExtraL2, // Legion Go Y2 (left back lower)
+    ExtraR1, // Legion Go M2 (right side)
+    ExtraR2, // Legion Go Y3 (right back inner)
+    ExtraR3, // Legion Go M3 (right back outer)
+}
+
+impl GamepadButton {
+    pub fn config_name(self) -> &'static str {
+        match self {
+            Self::A => "a",
+            Self::B => "b",
+            Self::X => "x",
+            Self::Y => "y",
+            Self::Lb => "lb",
+            Self::Rb => "rb",
+            Self::L3 => "l3",
+            Self::R3 => "r3",
+            Self::View => "view",
+            Self::Menu => "menu",
+            Self::Mode => "mode",
+            Self::Share => "share",
+            Self::ExtraL1 => "extra_l1",
+            Self::ExtraL2 => "extra_l2",
+            Self::ExtraR1 => "extra_r1",
+            Self::ExtraR2 => "extra_r2",
+            Self::ExtraR3 => "extra_r3",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,12 +71,17 @@ pub enum BackendEvent {
     DpadX(i32),
     DpadY(i32),
     Side(SideEvent),
+    TouchpadMove(i32, i32),
+    TouchpadClick(bool),
+    TouchpadTap,
     Disconnected,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutputAction {
     Key(u16, bool),
+    TapKey(u16),
+    Combo(Vec<u16>),
     RelMove(i32, i32),
     RelWheel(i32),
     RunCommand(Vec<String>),
@@ -68,6 +104,7 @@ pub fn process_stick_2d(x: f64, y: f64, deadzone: f64, max_speed: f64) -> (f64, 
 
 pub struct InputCore {
     pub config: Config,
+    backend_name: String,
     lx: f64,
     ly: f64,
     rx: f64,
@@ -80,6 +117,7 @@ pub struct InputCore {
     mod_used_as_modifier: bool,
     mod_pressed_at: Option<Instant>,
     shift_held: bool,
+    ctrl_held: bool,
     mod_suppressed_by_mcu: bool,
     mod_suppressed_deadline: Option<Instant>,
     cursor_accum_x: f64,
@@ -88,9 +126,10 @@ pub struct InputCore {
 }
 
 impl InputCore {
-    pub fn new(config: Config) -> Self {
+    pub fn new(config: Config, backend_name: &str) -> Self {
         Self {
             config,
+            backend_name: backend_name.to_string(),
             lx: 0.0,
             ly: 0.0,
             rx: 0.0,
@@ -103,6 +142,7 @@ impl InputCore {
             mod_used_as_modifier: false,
             mod_pressed_at: None,
             shift_held: false,
+            ctrl_held: false,
             mod_suppressed_by_mcu: false,
             mod_suppressed_deadline: None,
             cursor_accum_x: 0.0,
@@ -115,6 +155,14 @@ impl InputCore {
         self.config = config;
     }
 
+    fn is_legion_preset(&self) -> bool {
+        self.config.effective_preset(&self.backend_name) == "legion"
+    }
+
+    fn triggers_as_keys(&self) -> bool {
+        self.config.triggers_as_keys(&self.backend_name)
+    }
+
     pub fn handle_event(&mut self, ev: BackendEvent, now: Instant, out: &mut Vec<OutputAction>) {
         match ev {
             BackendEvent::LeftStickX(v) => self.lx = v,
@@ -122,10 +170,47 @@ impl InputCore {
             BackendEvent::RightStickX(v) => self.rx = v,
             BackendEvent::RightStickY(v) => self.ry = v,
             BackendEvent::LeftTrigger(v) => {
-                self.lt_held = v > self.config.scroll.trigger_threshold;
+                let held = v > self.config.scroll.trigger_threshold;
+                if held != self.lt_held {
+                    self.lt_held = held;
+                    if self.triggers_as_keys() {
+                        if let Some(code) = parse_keycode(&self.config.triggers.lt) {
+                            if code == KEY_LEFTCTRL {
+                                self.ctrl_held = held;
+                            } else if code == KEY_LEFTMETA {
+                                self.mod_held = held;
+                            }
+                            out.push(OutputAction::Key(code, held));
+                        }
+                    }
+                }
             }
             BackendEvent::RightTrigger(v) => {
-                self.rt_held = v > self.config.scroll.trigger_threshold;
+                let held = v > self.config.scroll.trigger_threshold;
+                if held != self.rt_held {
+                    self.rt_held = held;
+                    if self.triggers_as_keys() {
+                        if let Some(code) = parse_keycode(&self.config.triggers.rt) {
+                            if code == KEY_LEFTMETA {
+                                self.mod_held = held;
+                            } else if code == KEY_LEFTCTRL {
+                                self.ctrl_held = held;
+                            }
+                            out.push(OutputAction::Key(code, held));
+                        }
+                    }
+                }
+            }
+            BackendEvent::TouchpadMove(dx, dy) => {
+                if dx != 0 || dy != 0 {
+                    out.push(OutputAction::RelMove(dx, dy));
+                }
+            }
+            BackendEvent::TouchpadClick(pressed) => {
+                out.push(OutputAction::Key(BTN_LEFT, pressed));
+            }
+            BackendEvent::TouchpadTap => {
+                out.push(OutputAction::TapKey(BTN_LEFT));
             }
             BackendEvent::DpadX(new_x) => {
                 if self.mod_held && new_x != 0 {
@@ -162,77 +247,7 @@ impl InputCore {
                 self.hat_y = new_y;
             }
             BackendEvent::Button(btn, pressed) => {
-                if pressed && self.mod_held && !matches!(btn, GamepadButton::X | GamepadButton::B) {
-                    self.mod_used_as_modifier = true;
-                }
-                match btn {
-                    GamepadButton::Lb | GamepadButton::Rb => {
-                        out.push(OutputAction::Key(BTN_LEFT, pressed));
-                    }
-                    GamepadButton::L3 | GamepadButton::R3 => {
-                        out.push(OutputAction::Key(BTN_RIGHT, pressed));
-                    }
-                    GamepadButton::A => {
-                        out.push(OutputAction::Key(KEY_ENTER, pressed));
-                    }
-                    GamepadButton::B => {
-                        out.push(OutputAction::Key(KEY_ESC, pressed));
-                    }
-                    GamepadButton::View => {
-                        out.push(OutputAction::Key(KEY_TAB, pressed));
-                    }
-                    GamepadButton::Menu => {
-                        if pressed {
-                            let cmd = if self.mod_held {
-                                self.config.actions.menu_mod_cmd.clone()
-                            } else {
-                                self.config.actions.menu_cmd.clone()
-                            };
-                            if !cmd.is_empty() {
-                                out.push(OutputAction::RunCommand(cmd));
-                            }
-                        }
-                    }
-                    GamepadButton::X => {
-                        if pressed {
-                            self.mod_pressed_at = Some(now);
-                            self.mod_used_as_modifier = false;
-                            self.mod_held = true;
-                            self.mod_suppressed_by_mcu = false;
-                            self.mod_suppressed_deadline = None;
-                            out.push(OutputAction::Key(KEY_LEFTMETA, true));
-                        } else if self.shift_held && self.mod_suppressed_by_mcu {
-                            // Ignore spurious MCU release while Armoury Crate hold Shift is active.
-                        } else {
-                            self.mod_held = false;
-                            self.mod_suppressed_by_mcu = false;
-                            self.mod_suppressed_deadline = None;
-                            out.push(OutputAction::Key(KEY_LEFTMETA, false));
-                            if let Some(t0) = self.mod_pressed_at.take() {
-                                let max_dur = Duration::from_millis(self.config.actions.mod_tap_max_ms);
-                                if !self.mod_used_as_modifier
-                                    && now.saturating_duration_since(t0) < max_dur
-                                    && !self.config.actions.overview_cmd.is_empty()
-                                {
-                                    out.push(OutputAction::RunCommand(
-                                        self.config.actions.overview_cmd.clone(),
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                    GamepadButton::Y => {
-                        self.shift_held = pressed;
-                        out.push(OutputAction::Key(KEY_LEFTSHIFT, pressed));
-                    }
-                    GamepadButton::Share => {
-                        if pressed && !self.config.actions.right_side_cmd.is_empty() {
-                            out.push(OutputAction::RunCommand(
-                                self.config.actions.right_side_cmd.clone(),
-                            ));
-                        }
-                    }
-                }
+                self.handle_button(btn, pressed, now, out);
             }
             BackendEvent::Side(side) => match side {
                 SideEvent::LeftTap => {
@@ -270,6 +285,203 @@ impl InputCore {
         }
     }
 
+    fn handle_button(
+        &mut self,
+        btn: GamepadButton,
+        pressed: bool,
+        now: Instant,
+        out: &mut Vec<OutputAction>,
+    ) {
+        let bname = btn.config_name();
+
+        // 1. User TOML overrides: ctrl_buttons -> combos -> buttons
+        if self.ctrl_held {
+            if let Some(kname) = self.config.ctrl_buttons.get(bname) {
+                if let Some(code) = parse_keycode(kname) {
+                    out.push(OutputAction::Key(code, pressed));
+                    return;
+                }
+            }
+        }
+        if let Some(combo_names) = self.config.combos.get(bname) {
+            if pressed {
+                let codes: Vec<u16> = combo_names
+                    .iter()
+                    .filter_map(|s| parse_keycode(s))
+                    .collect();
+                if !codes.is_empty() {
+                    out.push(OutputAction::Combo(codes));
+                }
+            }
+            return;
+        }
+        if let Some(kname) = self.config.buttons.get(bname) {
+            if let Some(code) = parse_keycode(kname) {
+                if code == KEY_LEFTSHIFT {
+                    self.shift_held = pressed;
+                }
+                out.push(OutputAction::Key(code, pressed));
+                return;
+            }
+        }
+
+        // 2. Built-in presets ("legion" vs "ally")
+        if self.is_legion_preset() {
+            self.handle_button_legion(btn, pressed, out);
+        } else {
+            self.handle_button_ally(btn, pressed, now, out);
+        }
+    }
+
+    fn handle_button_legion(
+        &mut self,
+        btn: GamepadButton,
+        pressed: bool,
+        out: &mut Vec<OutputAction>,
+    ) {
+        // Matches parallel-networks/nixos-legion/modules/gamepad-desktop.nix + wayflick View toggle
+        match btn {
+            GamepadButton::A => out.push(OutputAction::Key(KEY_ENTER, pressed)),
+            GamepadButton::B => out.push(OutputAction::Key(KEY_BACKSPACE, pressed)),
+            GamepadButton::X => {
+                let code = if self.ctrl_held { KEY_C } else { KEY_ESC };
+                out.push(OutputAction::Key(code, pressed));
+            }
+            GamepadButton::Y => out.push(OutputAction::Key(KEY_SPACE, pressed)),
+            GamepadButton::Lb => out.push(OutputAction::Key(KEY_TAB, pressed)),
+            GamepadButton::Rb => out.push(OutputAction::Key(KEY_DELETE, pressed)),
+            GamepadButton::L3 => out.push(OutputAction::Key(KEY_HOME, pressed)),
+            GamepadButton::R3 => out.push(OutputAction::Key(KEY_END, pressed)),
+            GamepadButton::ExtraL2 => {
+                // Y2 (left back lower) = Shift
+                self.shift_held = pressed;
+                out.push(OutputAction::Key(KEY_LEFTSHIFT, pressed));
+            }
+            GamepadButton::ExtraR3 => out.push(OutputAction::Key(KEY_PAGEUP, pressed)), // M3
+            GamepadButton::ExtraR2 => out.push(OutputAction::Key(KEY_PAGEDOWN, pressed)), // Y3
+            GamepadButton::ExtraL1 => {
+                // Y1 (left back upper) = Alt+Tab
+                if pressed {
+                    out.push(OutputAction::Combo(vec![KEY_LEFTALT, KEY_TAB]));
+                }
+            }
+            GamepadButton::Mode => {
+                // Legion L = Mod+L (Lock screen)
+                if pressed {
+                    out.push(OutputAction::Combo(vec![KEY_LEFTMETA, KEY_L]));
+                }
+            }
+            GamepadButton::View => {
+                // View = toggle OSK
+                if pressed && !self.config.actions.view_cmd.is_empty() {
+                    out.push(OutputAction::RunCommand(self.config.actions.view_cmd.clone()));
+                }
+            }
+            GamepadButton::Menu => {
+                if pressed && !self.config.actions.menu_cmd.is_empty() {
+                    let cmd = if self.mod_held {
+                        self.config.actions.menu_mod_cmd.clone()
+                    } else {
+                        self.config.actions.menu_cmd.clone()
+                    };
+                    if !cmd.is_empty() {
+                        out.push(OutputAction::RunCommand(cmd));
+                    }
+                }
+            }
+            GamepadButton::Share => {
+                if pressed && !self.config.actions.right_side_cmd.is_empty() {
+                    out.push(OutputAction::RunCommand(
+                        self.config.actions.right_side_cmd.clone(),
+                    ));
+                }
+            }
+            GamepadButton::ExtraR1 => {
+                // M2 (right side) = Right click
+                out.push(OutputAction::Key(BTN_RIGHT, pressed));
+            }
+        }
+    }
+
+    fn handle_button_ally(
+        &mut self,
+        btn: GamepadButton,
+        pressed: bool,
+        now: Instant,
+        out: &mut Vec<OutputAction>,
+    ) {
+        if pressed && self.mod_held && !matches!(btn, GamepadButton::X | GamepadButton::B) {
+            self.mod_used_as_modifier = true;
+        }
+        match btn {
+            GamepadButton::Lb | GamepadButton::Rb => {
+                out.push(OutputAction::Key(BTN_LEFT, pressed));
+            }
+            GamepadButton::L3 | GamepadButton::R3 => {
+                out.push(OutputAction::Key(BTN_RIGHT, pressed));
+            }
+            GamepadButton::A => out.push(OutputAction::Key(KEY_ENTER, pressed)),
+            GamepadButton::B => out.push(OutputAction::Key(KEY_ESC, pressed)),
+            GamepadButton::View => out.push(OutputAction::Key(KEY_TAB, pressed)),
+            GamepadButton::Menu => {
+                if pressed {
+                    let cmd = if self.mod_held {
+                        self.config.actions.menu_mod_cmd.clone()
+                    } else {
+                        self.config.actions.menu_cmd.clone()
+                    };
+                    if !cmd.is_empty() {
+                        out.push(OutputAction::RunCommand(cmd));
+                    }
+                }
+            }
+            GamepadButton::X => {
+                if pressed {
+                    self.mod_pressed_at = Some(now);
+                    self.mod_used_as_modifier = false;
+                    self.mod_held = true;
+                    self.mod_suppressed_by_mcu = false;
+                    self.mod_suppressed_deadline = None;
+                    out.push(OutputAction::Key(KEY_LEFTMETA, true));
+                } else if self.shift_held && self.mod_suppressed_by_mcu {
+                    // Ignore spurious MCU release while Armoury Crate hold Shift is active.
+                } else {
+                    self.mod_held = false;
+                    self.mod_suppressed_by_mcu = false;
+                    self.mod_suppressed_deadline = None;
+                    out.push(OutputAction::Key(KEY_LEFTMETA, false));
+                    if let Some(t0) = self.mod_pressed_at.take() {
+                        let max_dur = Duration::from_millis(self.config.actions.mod_tap_max_ms);
+                        if !self.mod_used_as_modifier
+                            && now.saturating_duration_since(t0) < max_dur
+                            && !self.config.actions.overview_cmd.is_empty()
+                        {
+                            out.push(OutputAction::RunCommand(
+                                self.config.actions.overview_cmd.clone(),
+                            ));
+                        }
+                    }
+                }
+            }
+            GamepadButton::Y => {
+                self.shift_held = pressed;
+                out.push(OutputAction::Key(KEY_LEFTSHIFT, pressed));
+            }
+            GamepadButton::Share | GamepadButton::Mode => {
+                if pressed && !self.config.actions.right_side_cmd.is_empty() {
+                    out.push(OutputAction::RunCommand(
+                        self.config.actions.right_side_cmd.clone(),
+                    ));
+                }
+            }
+            GamepadButton::ExtraL1
+            | GamepadButton::ExtraL2
+            | GamepadButton::ExtraR1
+            | GamepadButton::ExtraR2
+            | GamepadButton::ExtraR3 => {}
+        }
+    }
+
     /// Advance 120Hz frame: checks MCU suppression deadline and emits pointer or scroll events.
     pub fn tick_frame(&mut self, dt_secs: f64, now: Instant, out: &mut Vec<OutputAction>) {
         if self.mod_suppressed_by_mcu {
@@ -284,8 +496,8 @@ impl InputCore {
         }
 
         let dt = dt_secs.clamp(0.0, 0.05);
-        let trigger_held = self.lt_held || self.rt_held;
-        if trigger_held {
+        let scroll_mode = !self.triggers_as_keys() && (self.lt_held || self.rt_held);
+        if scroll_mode {
             // Cursor-locked scroll mode: pointer movement is 100% frozen.
             self.cursor_accum_x = 0.0;
             self.cursor_accum_y = 0.0;
@@ -359,6 +571,10 @@ impl InputCore {
             self.shift_held = false;
             out.push(OutputAction::Key(KEY_LEFTSHIFT, false));
         }
+        if self.ctrl_held {
+            self.ctrl_held = false;
+            out.push(OutputAction::Key(KEY_LEFTCTRL, false));
+        }
     }
 }
 
@@ -376,8 +592,8 @@ mod tests {
     }
 
     #[test]
-    fn trigger_freezes_cursor_and_scrolls() {
-        let mut core = InputCore::new(Config::default());
+    fn trigger_freezes_cursor_and_scrolls_on_ally() {
+        let mut core = InputCore::new(Config::default(), "rog_ally_x");
         let now = Instant::now();
         let mut out = Vec::new();
         core.handle_event(BackendEvent::LeftTrigger(0.8), now, &mut out);
@@ -392,10 +608,9 @@ mod tests {
 
     #[test]
     fn x_short_tap_triggers_overview_but_chord_does_not() {
-        let mut core = InputCore::new(Config::default());
+        let mut core = InputCore::new(Config::default(), "rog_ally_x");
         let t0 = Instant::now();
         let mut out = Vec::new();
-        // Short tap
         core.handle_event(BackendEvent::Button(GamepadButton::X, true), t0, &mut out);
         core.handle_event(
             BackendEvent::Button(GamepadButton::X, false),
@@ -404,7 +619,6 @@ mod tests {
         );
         assert!(out.iter().any(|a| matches!(a, OutputAction::RunCommand(_))));
 
-        // Chord X + DpadX -> no overview
         out.clear();
         core.handle_event(BackendEvent::Button(GamepadButton::X, true), t0, &mut out);
         core.handle_event(BackendEvent::DpadX(1), t0 + Duration::from_millis(20), &mut out);
@@ -415,5 +629,23 @@ mod tests {
             &mut out,
         );
         assert!(!out.iter().any(|a| matches!(a, OutputAction::RunCommand(_))));
+    }
+
+    #[test]
+    fn legion_preset_lt_ctrl_c_and_back_buttons() {
+        let mut core = InputCore::new(Config::default(), "legion_go");
+        let now = Instant::now();
+        let mut out = Vec::new();
+        core.handle_event(BackendEvent::LeftTrigger(0.9), now, &mut out);
+        assert_eq!(out, vec![OutputAction::Key(KEY_LEFTCTRL, true)]);
+        out.clear();
+        core.handle_event(BackendEvent::Button(GamepadButton::X, true), now, &mut out);
+        assert_eq!(out, vec![OutputAction::Key(KEY_C, true)]);
+        out.clear();
+        core.handle_event(BackendEvent::Button(GamepadButton::ExtraL1, true), now, &mut out);
+        assert_eq!(out, vec![OutputAction::Combo(vec![KEY_LEFTALT, KEY_TAB])]);
+        out.clear();
+        core.handle_event(BackendEvent::Button(GamepadButton::Mode, true), now, &mut out);
+        assert_eq!(out, vec![OutputAction::Combo(vec![KEY_LEFTMETA, KEY_L])]);
     }
 }

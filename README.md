@@ -12,8 +12,8 @@ Replaces the two-layer `handheld-daemon (hhd)` + per-host Python bridge stack wi
 ## Backends
 
 - `rog_ally_x` (ASUS ROG Ally X `0b05:1b4c`) — implemented
+- `legion_go` (Lenovo Legion Go `17ef:6182..6185` / `61eb..61ee`, XInput + raw HID `0xFFA0` + right touchpad + RGB) — implemented
 - `msi_claw` (MSI Claw 8 AI+, `hid-msi`) — planned
-- `legion_go` (Lenovo Legion Go 8APU1) — planned
 
 ## Quick Start
 
@@ -22,3 +22,12 @@ nix build
 ./result/bin/gripd --probe
 ./result/bin/gripd --dry-run
 ```
+
+## Presets & Declarative Keymaps
+
+`preset` defaults to `"auto"` (selects `"legion"` when `backend = "legion_go"`, otherwise `"ally"`).
+
+- `preset = "ally"`: TrackPoint cursor, cursor-locked trigger scroll, WM hold/tap modifiers (`A`/`B`/`X`/`Y`/`LB`/`RB`), OSK on side buttons.
+- `preset = "legion"`: Triggers as `KEY_LEFTCTRL`/`KEY_LEFTMETA`, `A`/`B`/`X`/`Y`/`LB`/`RB`/`L3`/`R3` + back buttons (`extra_l1`/`extra_l2`/`extra_r2`/`extra_r3`) + `mode` (Legion L -> `Meta+L`) + `view` (OSK toggle) + right-controller touchpad relative cursor & tap-to-click.
+
+Any binding can be overridden in `gripd.toml` via `[triggers]`, `[buttons]`, `[ctrl_buttons]`, `[combos]`, and `[actions]` (`view_cmd`, `ac_cmd`, `cc_cmd`).

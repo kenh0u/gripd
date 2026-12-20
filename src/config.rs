@@ -1,14 +1,24 @@
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub backend: String,
+    /// Keymap preset: "auto" (follows backend), "ally", or "legion".
+    pub preset: String,
     pub pointer: PointerConfig,
     pub scroll: ScrollConfig,
+    pub triggers: TriggersConfig,
     pub led: LedConfig,
     pub actions: ActionsConfig,
+    /// Optional per-button single-key overrides (e.g. a = "KEY_ENTER", extra_l2 = "KEY_LEFTSHIFT").
+    pub buttons: BTreeMap<String, String>,
+    /// Optional Ctrl-layer overrides when LT/Ctrl is held (e.g. x = "KEY_C").
+    pub ctrl_buttons: BTreeMap<String, String>,
+    /// Optional multi-key combo overrides (e.g. mode = ["KEY_LEFTMETA", "KEY_L"]).
+    pub combos: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -37,6 +47,17 @@ pub struct ScrollConfig {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
+pub struct TriggersConfig {
+    /// "auto" (ally -> scroll, legion -> keys), "scroll", or "keys".
+    pub mode: String,
+    /// Key emitted when LT is held in "keys" mode (default: KEY_LEFTCTRL).
+    pub lt: String,
+    /// Key emitted when RT is held in "keys" mode (default: KEY_LEFTMETA).
+    pub rt: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
 pub struct LedConfig {
     pub enabled: bool,
     /// Lower brightness bound (when screen is off / 0%).
@@ -47,22 +68,24 @@ pub struct LedConfig {
     pub write_min_interval_secs: f64,
     /// Periodic repaint interval to suppress MCU firmware drift.
     pub repaint_interval_secs: f64,
-    /// Battery sysfs device name (e.g. "BAT0" on Ally X, "BAT1" on Claw).
+    /// Battery sysfs device name (e.g. "BAT0" on Ally X / Legion Go, "BAT1" on Claw).
     pub battery_device: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct ActionsConfig {
-    /// Command invoked on X short tap (no chord).
+    /// Command invoked on X short tap (no chord) in Ally preset.
     pub overview_cmd: Vec<String>,
-    /// Command invoked on Menu/Start press (without Mod).
+    /// Command invoked on Menu/Start press (without Mod) in Ally preset.
     pub menu_cmd: Vec<String>,
-    /// Command invoked on Mod + Menu/Start press.
+    /// Command invoked on Mod + Menu/Start press in Ally preset.
     pub menu_mod_cmd: Vec<String>,
+    /// Command invoked on View/Select press when configured as OSK toggle (Legion preset).
+    pub view_cmd: Vec<String>,
     /// Command invoked on left-bottom (Command Center) tap.
     pub left_side_cmd: Vec<String>,
-    /// Command invoked on right-bottom (Armoury Crate) tap.
+    /// Command invoked on right-bottom (Armoury Crate / Legion R) tap.
     pub right_side_cmd: Vec<String>,
     /// Max tap duration in milliseconds for X short-tap Overview trigger.
     pub mod_tap_max_ms: u64,
@@ -72,10 +95,15 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             backend: "auto".to_string(),
+            preset: "auto".to_string(),
             pointer: PointerConfig::default(),
             scroll: ScrollConfig::default(),
+            triggers: TriggersConfig::default(),
             led: LedConfig::default(),
             actions: ActionsConfig::default(),
+            buttons: BTreeMap::new(),
+            ctrl_buttons: BTreeMap::new(),
+            combos: BTreeMap::new(),
         }
     }
 }
@@ -97,6 +125,16 @@ impl Default for ScrollConfig {
             deadzone: 4500.0 / 32768.0,
             speed: 16.0,
             exponent: 1.5,
+        }
+    }
+}
+
+impl Default for TriggersConfig {
+    fn default() -> Self {
+        Self {
+            mode: "auto".to_string(),
+            lt: "KEY_LEFTCTRL".to_string(),
+            rt: "KEY_LEFTMETA".to_string(),
         }
     }
 }
@@ -128,6 +166,7 @@ impl Default for ActionsConfig {
                 "msg".into(),
                 "window-cycle-primary-extent-back".into(),
             ],
+            view_cmd: vec!["toggle-osk".into(), "right".into()],
             left_side_cmd: vec!["toggle-osk".into(), "left".into()],
             right_side_cmd: vec!["toggle-osk".into(), "right".into()],
             mod_tap_max_ms: 250,
@@ -147,6 +186,25 @@ impl Config {
             .map_err(|e| format!("failed to read config {}: {e}", p.display()))?;
         toml::from_str(&raw).map_err(|e| format!("failed to parse config {}: {e}", p.display()))
     }
+
+    pub fn effective_preset(&self, backend_name: &str) -> &'static str {
+        match self.preset.as_str() {
+            "legion" | "legion_go" => "legion",
+            "ally" | "rog_ally_x" => "ally",
+            _ => match backend_name {
+                "legion_go" => "legion",
+                _ => "ally",
+            },
+        }
+    }
+
+    pub fn triggers_as_keys(&self, backend_name: &str) -> bool {
+        match self.triggers.mode.as_str() {
+            "keys" => true,
+            "scroll" => false,
+            _ => self.effective_preset(backend_name) == "legion",
+        }
+    }
 }
 
 #[cfg(test)]
@@ -160,23 +218,31 @@ mod tests {
         assert!((cfg.pointer.deadzone - (4500.0 / 32768.0)).abs() < 1e-6);
         assert!((cfg.scroll.speed - 16.0).abs() < 1e-6);
         assert_eq!(cfg.actions.mod_tap_max_ms, 250);
+        assert_eq!(cfg.effective_preset("rog_ally_x"), "ally");
+        assert_eq!(cfg.effective_preset("legion_go"), "legion");
+        assert!(!cfg.triggers_as_keys("rog_ally_x"));
+        assert!(cfg.triggers_as_keys("legion_go"));
     }
 
     #[test]
     fn partial_toml_overrides_cleanly() {
         let parsed: Config = toml::from_str(
             r#"
-            backend = "rog_ally_x"
+            backend = "legion_go"
             [pointer]
             max_speed = 2100.0
-            [led]
-            enabled = false
+            [buttons]
+            a = "KEY_SPACE"
+            [combos]
+            mode = ["KEY_LEFTMETA", "KEY_L"]
             "#,
         )
         .unwrap();
-        assert_eq!(parsed.backend, "rog_ally_x");
-        assert!((parsed.pointer.max_speed - 2100.0).abs() < 1e-6);
-        assert!(!parsed.led.enabled);
-        assert_eq!(parsed.actions.left_side_cmd, vec!["toggle-osk", "left"]);
+        assert_eq!(parsed.backend, "legion_go");
+        assert_eq!(parsed.buttons.get("a").map(String::as_str), Some("KEY_SPACE"));
+        assert_eq!(
+            parsed.combos.get("mode").cloned(),
+            Some(vec!["KEY_LEFTMETA".to_string(), "KEY_L".to_string()])
+        );
     }
 }

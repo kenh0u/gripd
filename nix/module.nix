@@ -21,7 +21,7 @@ in
     backend = lib.mkOption {
       type = lib.types.str;
       default = "auto";
-      description = "Hardware backend (auto, rog_ally_x).";
+      description = "Hardware backend (auto, rog_ally_x, legion_go).";
     };
 
     settings = lib.mkOption {
@@ -38,6 +38,9 @@ in
       # ASUS ROG Ally X (0b05:1b4c) evdev + hidraw access without hhd
       SUBSYSTEM=="input", ATTRS{idVendor}=="0b05", ATTRS{idProduct}=="1b4c", MODE="0660", GROUP="input", TAG+="uaccess"
       KERNEL=="hidraw*", ATTRS{idVendor}=="0b05", ATTRS{idProduct}=="1b4c", MODE="0660", GROUP="input", TAG+="uaccess"
+      # Lenovo Legion Go (17ef:6182-6185, 17ef:61eb-61ee) evdev + hidraw access without hhd
+      SUBSYSTEM=="input", ATTRS{idVendor}=="17ef", ATTRS{idProduct}=="618[2-5]|61e[b-e]", MODE="0660", GROUP="input", TAG+="uaccess"
+      KERNEL=="hidraw*", ATTRS{idVendor}=="17ef", ATTRS{idProduct}=="618[2-5]|61e[b-e]", MODE="0660", GROUP="input", TAG+="uaccess"
       # Allow input group to create virtual uinput devices
       KERNEL=="uinput", MODE="0660", GROUP="input", TAG+="uaccess"
     '';

@@ -1,3 +1,4 @@
+pub mod legion_go;
 pub mod rog_ally_x;
 
 use crate::config::Config;
@@ -47,11 +48,21 @@ pub trait DeviceBackend {
 
 pub fn create_backend(config: &Config) -> Result<Box<dyn DeviceBackend>, String> {
     match config.backend.as_str() {
-        "auto" | "rog_ally_x" | "ally" => Ok(Box::new(rog_ally_x::RogAllyXBackend::new(
+        "auto" => {
+            if legion_go::is_legion_go_present() {
+                Ok(Box::new(legion_go::LegionGoBackend::new()))
+            } else {
+                Ok(Box::new(rog_ally_x::RogAllyXBackend::new(
+                    config.led.battery_device.clone(),
+                )))
+            }
+        }
+        "rog_ally_x" | "ally" => Ok(Box::new(rog_ally_x::RogAllyXBackend::new(
             config.led.battery_device.clone(),
         ))),
+        "legion_go" | "legion" => Ok(Box::new(legion_go::LegionGoBackend::new())),
         other => Err(format!(
-            "unsupported backend '{other}' (currently supported: auto, rog_ally_x)"
+            "unsupported backend '{other}' (supported: auto, rog_ally_x, legion_go)"
         )),
     }
 }

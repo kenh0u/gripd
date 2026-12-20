@@ -74,7 +74,7 @@ fn parse_args() -> Result<CliArgs, String> {
                     "gripd {} — handheld desktop input & telemetry LED daemon\n\n\
                      Usage: gripd [OPTIONS]\n\
                        -c, --config <PATH>    TOML configuration file\n\
-                       -b, --backend <NAME>   Hardware backend (auto, rog_ally_x)\n\
+                      -b, --backend <NAME>   Hardware backend (auto, rog_ally_x, legion_go)\n\
                            --probe            Inspect matching devices and exit\n\
                            --dry-run          Log output actions instead of creating uinput\n\
                        -V, --version          Print version\n\
@@ -119,6 +119,23 @@ fn dispatch_actions(actions: &[OutputAction], ui: Option<&VirtualUInput>, dry_ru
             OutputAction::Key(code, pressed) => {
                 if let Some(u) = ui {
                     u.key(*code, *pressed);
+                }
+            }
+            OutputAction::TapKey(code) => {
+                if let Some(u) = ui {
+                    u.key(*code, true);
+                    u.key(*code, false);
+                }
+            }
+            OutputAction::Combo(codes) => {
+                if let Some(u) = ui {
+                    for &code in codes {
+                        u.key(code, true);
+                    }
+                    thread::sleep(Duration::from_millis(15));
+                    for &code in codes.iter().rev() {
+                        u.key(code, false);
+                    }
                 }
             }
             OutputAction::RelMove(dx, dy) => {
@@ -183,7 +200,7 @@ fn main() {
         }
     };
 
-    let mut core = InputCore::new(config.clone());
+    let mut core = InputCore::new(config.clone(), backend.name());
     let mut led = LedPipeline::new(config.led.clone());
     let mut last_cursor = Instant::now();
     let mut last_led_tick = Instant::now() - Duration::from_secs(10);
