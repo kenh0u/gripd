@@ -201,11 +201,16 @@ impl LedPipeline {
 }
 
 pub fn read_battery_pct(device: &str) -> f64 {
-    let path = format!("/sys/class/power_supply/{device}/capacity");
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|s| s.trim().parse::<f64>().ok())
-        .unwrap_or(100.0)
+    for candidate in [device, "BATT", "BAT0", "BAT1"] {
+        let path = format!("/sys/class/power_supply/{candidate}/capacity");
+        if let Some(pct) = fs::read_to_string(path)
+            .ok()
+            .and_then(|s| s.trim().parse::<f64>().ok())
+        {
+            return pct;
+        }
+    }
+    100.0
 }
 
 pub fn read_amdgpu_power_watts() -> f64 {
