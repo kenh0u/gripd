@@ -58,31 +58,33 @@ fn find_raw_hidraw() -> Option<PathBuf> {
     None
 }
 
-/// Bitfield state for Legion Go Report ID `0x74` (exact bit positions from
-/// `hhd/device/legion_go/tablet/const.py::LGO_RAW_INTERFACE_BTN_ESSENTIALS`).
+/// Bitfield state for Legion Go Report `0x74` (exact bit positions from
+/// `hhd/device/legion_go/tablet/const.py::LGO_RAW_INTERFACE_BTN_ESSENTIALS`,
+/// where `hhd/controller/physical/hidraw.py` checks `rep[2] == 0x74` and
+/// `hhd/controller/lib/common.py::get_button` indexes bits MSB-first: `1 << (7 - bit)`).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct RawExtraButtons {
-    pub mode: bool,     // Legion L: byte 18, bit 0
-    pub share: bool,    // Legion R: byte 18, bit 1
-    pub extra_l1: bool, // Y1 (left back upper): byte 20, bit 0
-    pub extra_l2: bool, // Y2 (left back lower): byte 20, bit 1
-    pub extra_r1: bool, // M2 (right side): byte 20, bit 2
-    pub extra_r2: bool, // Y3 (right back inner): byte 20, bit 5
-    pub extra_r3: bool, // M3 (right back outer): byte 20, bit 4
+    pub mode: bool,     // Legion L: byte 18, MSB bit 0 (1 << 7)
+    pub share: bool,    // Legion R: byte 18, MSB bit 1 (1 << 6)
+    pub extra_l1: bool, // Y1 (left back upper): byte 20, MSB bit 0 (1 << 7)
+    pub extra_l2: bool, // Y2 (left back lower): byte 20, MSB bit 1 (1 << 6)
+    pub extra_r1: bool, // M2 (right side): byte 20, MSB bit 2 (1 << 5)
+    pub extra_r2: bool, // Y3 (right back inner): byte 20, MSB bit 5 (1 << 2)
+    pub extra_r3: bool, // M3 (right back outer): byte 20, MSB bit 4 (1 << 3)
 }
 
 pub fn decode_report_0x74_extras(rep: &[u8]) -> Option<RawExtraButtons> {
-    if rep.len() < 21 || rep[0] != 0x74 {
+    if rep.len() < 21 || rep[2] != 0x74 {
         return None;
     }
     Some(RawExtraButtons {
-        mode: (rep[18] & (1 << 0)) != 0,
-        share: (rep[18] & (1 << 1)) != 0,
-        extra_l1: (rep[20] & (1 << 0)) != 0,
-        extra_l2: (rep[20] & (1 << 1)) != 0,
-        extra_r1: (rep[20] & (1 << 2)) != 0,
-        extra_r2: (rep[20] & (1 << 5)) != 0,
-        extra_r3: (rep[20] & (1 << 4)) != 0,
+        mode: (rep[18] & (1 << 7)) != 0,
+        share: (rep[18] & (1 << 6)) != 0,
+        extra_l1: (rep[20] & (1 << 7)) != 0,
+        extra_l2: (rep[20] & (1 << 6)) != 0,
+        extra_r1: (rep[20] & (1 << 5)) != 0,
+        extra_r2: (rep[20] & (1 << 2)) != 0,
+        extra_r3: (rep[20] & (1 << 3)) != 0,
     })
 }
 
@@ -534,9 +536,11 @@ mod tests {
     #[test]
     fn decode_legion_go_report_0x74_bitfields() {
         let mut rep = [0u8; 64];
-        rep[0] = 0x74;
-        rep[18] = (1 << 0) | (1 << 1); // mode + share
-        rep[20] = (1 << 0) | (1 << 4) | (1 << 5); // Y1 + M3 + Y3
+        rep[0] = 0x04;
+        rep[1] = 0x3c;
+        rep[2] = 0x74;
+        rep[18] = (1 << 7) | (1 << 6); // mode (Legion L) + share (Legion R)
+        rep[20] = (1 << 7) | (1 << 3) | (1 << 2); // Y1 + M3 + Y3
         let extras = decode_report_0x74_extras(&rep).unwrap();
         assert!(extras.mode);
         assert!(extras.share);
