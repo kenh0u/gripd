@@ -1,0 +1,16 @@
+[package]
+name = "gripd"
+version = "0.1.0"
+edition = "2021"
+description = "Monolithic desktop input & telemetry LED daemon for non-gaming handheld Linux workstations"
+license = "MIT"
+
+[dependencies]
+libc = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+toml = "0.8"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
